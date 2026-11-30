@@ -119,6 +119,7 @@ name = "appsdesktop"
 version = "0.5.1"
 dependencies = [
  "base64 0.23.1",
+ "flate2",
  "log",
  "merge",
  "reqwest 0.13.5",

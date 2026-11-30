@@ -20,6 +20,19 @@ export const latexSetupRunning = () => running;
 /** Begins the download (a no-op when it already ran); the dialog opens from the progress events. */
 export const startLatexSetup = () => invoke("start_latex_setup");
 
+/** While held, the dialog stays closed; releasing opens it if the download still needs you to see it. */
+let held = false;
+let release = () => {};
+
+/**
+ * Keeps the dialog from covering something more pressing (the first restore on a new device). It would otherwise
+ * open over that, and it is modal, so you could not see the restore going on behind it.
+ */
+export function holdLatexDialog(on: boolean) {
+  held = on;
+  if (!on) release();
+}
+
 export function initLatexSetup(onChange: () => void) {
   const dlg = $<HTMLDialogElement>("latex-dialog");
   const msg = $("latex-msg");
@@ -29,11 +42,19 @@ export function initLatexSetup(onChange: () => void) {
   const retry = $<HTMLButtonElement>("latex-retry");
   let wasShown = false;
   let last: Setup["state"] = "idle";
+  let openLater = false;
 
   function open() {
+    if (held) return void (openLater = true);
     if (!dlg.open) dlg.showModal();
     wasShown = true;
   }
+
+  release = () => {
+    // Only if it is still going (or failed): a download that finished meanwhile has already said so with a toast.
+    if (openLater && (last === "running" || last === "error")) open();
+    openLater = false;
+  };
 
   function render(s: Setup) {
     const before = last;

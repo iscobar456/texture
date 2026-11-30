@@ -10,7 +10,8 @@ export type Pending = {
   /** Documents with edits the server has not seen. */
   dirtyDocs: Set<string>;
   dirtyTemplates: Set<string>;
-  snippetsDirty: boolean;
+  /** Config files (by name) with edits the server has not seen. */
+  dirtyConfigs: Set<string>;
 };
 
 type Doc = {
@@ -27,7 +28,7 @@ export async function collectPending(user: string): Promise<Pending> {
     call("list_configs", { user }),
     call("list_deletions", { user }),
   ]);
-  const p: Pending = { items: [], dirtyDocs: new Set(), dirtyTemplates: new Set(), snippetsDirty: false };
+  const p: Pending = { items: [], dirtyDocs: new Set(), dirtyTemplates: new Set(), dirtyConfigs: new Set() };
   const renamed = (d: Doc) => !!d.remote_path && d.remote_path !== d.path;
   for (const d of docs) {
     if (d.dirty || renamed(d)) {
@@ -47,12 +48,10 @@ export async function collectPending(user: string): Promise<Pending> {
   }
   for (const c of configs) {
     if (!c.dirty) continue;
-    if (c.path === "snippets") {
-      p.snippetsDirty = true;
-      p.items.push({ group: "Snippets file", label: "your snippets" });
-    } else {
-      p.items.push({ group: "Settings", label: "OCR instructions and default template" });
-    }
+    p.dirtyConfigs.add(c.path);
+    if (c.path === "snippets") p.items.push({ group: "Snippets file", label: "your snippets" });
+    else if (c.path === "vim") p.items.push({ group: "Vim mappings", label: "your Vim mappings" });
+    else p.items.push({ group: "Settings", label: "OCR instructions and default template" });
   }
   for (const t of deletions) p.items.push({ group: "Deletions", label: `${t.kind}: ${t.path}` });
   return p;
@@ -79,7 +78,7 @@ export function initSyncUi(opts: {
   const chip = $<HTMLButtonElement>("sync");
   const dialog = $<HTMLDialogElement>("sync-dialog");
   let phase: Phase = "idle";
-  let pending: Pending = { items: [], dirtyDocs: new Set(), dirtyTemplates: new Set(), snippetsDirty: false };
+  let pending: Pending = { items: [], dirtyDocs: new Set(), dirtyTemplates: new Set(), dirtyConfigs: new Set() };
   let errors: string[] = [];
   let conflicts: string[] = [];
   let lastOk: Date | null = null;

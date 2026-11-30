@@ -1,15 +1,17 @@
-import { call } from "./commands";
+import { call, type SyncSpan } from "./commands";
 import { invoke } from "@tauri-apps/api/core";
 import { save } from "@tauri-apps/plugin-dialog";
 import { EditorView, basicSetup } from "codemirror";
 import { keymap } from "@codemirror/view";
-import { Compartment, Prec } from "@codemirror/state";
+import { ChangeSet, Compartment, Prec, type Text } from "@codemirror/state";
 import { StreamLanguage, syntaxHighlighting } from "@codemirror/language";
 import { vim, Vim } from "@replit/codemirror-vim";
 import { softTheme, softHighlight } from "./theme";
 import { stex } from "@codemirror/legacy-modes/mode/stex";
 import { indentWithTab, undo } from "@codemirror/commands";
-import { firstPageCanvas, initPreviewZoom, renderPdf, thumbPng } from "./preview";
+import { syncLineFor } from "./sync-lines";
+import { DEFAULT_VIM_MAPPINGS, VIM_CONFIG, applyVimMappings, parseVimMappings } from "./vim-mappings";
+import { clearPreview, firstPageCanvas, initPreviewZoom, renderPdf, showSyncTicks, thumbPng } from "./preview";
 import { parseCompileErrors, type CompileError } from "./compile-log";
 import { checkForUpdate } from "./update-check";
 import { initDeleted } from "./deleted";
@@ -41,7 +43,7 @@ import { formatDoc } from "./format";
 import { initDialogs } from "./dialogs";
 import { kebab, type MenuItem } from "./popup";
 import { initInbox } from "./inbox";
-import { initLatexSetup, latexSetupRunning, startLatexSetup } from "./latex-setup";
+import { holdLatexDialog, initLatexSetup, latexSetupRunning, startLatexSetup } from "./latex-setup";
 import { initPlacement } from "./placement";
 import { toast } from "./toast";
 import { initSwitcher, splitPath } from "./switcher";
@@ -101,8 +103,14 @@ let deletingAccount = false;
 let docPath = ""; // path of the open document, e.g. "Physics/Week 3/HW 1"
 /** Set while a template (not a document) is loaded in the editor; docPath keeps the last open document. */
 let templateName: string | null = null;
-/** Set while the snippets file is loaded in the editor (it edits like a document, but is TOML, not LaTeX). */
-let snippetsOpen = false;
+/**
+ * Which config file is loaded in the editor, if one is: the snippets file (TOML) or the Vim mappings (vimrc-style).
+ * They edit like a document, but are not LaTeX: no compile, preview, format or snippet keys while one is open.
+ */
+type ConfigFile = "snippets" | "vim";
+let configOpen: ConfigFile | null = null;
+/** Problems found the last time the Vim mappings were read; the lines without problems are in use regardless. */
+let vimErrors: string[] = [];
 /** Problems found the last time the snippets file was parsed; empty means the active snippets match the file. */
 let snippetErrors: string[] = [];
 
@@ -121,7 +129,7 @@ let loadingDoc = false; // true while replacing the whole document, so it isn't 
 const source = () => view!.state.doc.toString();
 
 // What a pending edit belongs to; captured at edit time so switching documents can't misfile a save.
-let pendingDoc: { kind: "document" | "template" | "snippets"; path: string } | null = null;
+let pendingDoc: { kind: "document" | "template" | "config"; path: string } | null = null;
 let saveTimer: number | undefined;
 let autoTimer: number | undefined;
 
@@ -140,10 +148,11 @@ async function flushSave() {
   pendingDoc = null;
   try {
     if (p.kind === "template") await call("save_template", { user, name: p.path, source: source(), overwrite: true });
-    else if (p.kind === "snippets") {
-      // Always saved, even with mistakes (it is work in progress); only a valid file becomes active.
+    else if (p.kind === "config") {
+      // Always saved, even with mistakes (it is work in progress); what takes effect is up to each file's rules.
       await call("save_config", { user, name: p.path, source: source() });
-      applySnippetsText(source());
+      if (p.path === SNIPPETS_CONFIG) applySnippetsText(source());
+      else applyVimText(source());
     } else await call("save_source", { user, path: p.path, source: source() });
   } catch (e) {
     if (pendingDoc === null) pendingDoc = p;
@@ -162,15 +171,15 @@ async function flushSave() {
   syncSoon();
 }
 
-/** LaTeX (with its autocomplete) for documents and templates; plain TOML highlighting for the snippets file. */
+/** LaTeX (with its autocomplete) for documents and templates; TOML for the snippets file; plain for Vim mappings. */
 function languageFor() {
-  return snippetsOpen
-    ? StreamLanguage.define(toml)
-    : [StreamLanguage.define(stex), EditorState.languageData.of(() => [{ autocomplete: latexSource }])];
+  if (configOpen === "snippets") return StreamLanguage.define(toml);
+  if (configOpen === "vim") return [];
+  return [StreamLanguage.define(stex), EditorState.languageData.of(() => [{ autocomplete: latexSource }])];
 }
 
-/** Snippet shortcuts must not fire while editing the snippets file itself. */
-const snippetKeys = () => (snippetsOpen ? [] : snippetKeymap(getActive().keys));
+/** Snippet shortcuts must not fire while editing a config file (the snippets file itself, say). */
+const snippetKeys = () => (configOpen !== null ? [] : snippetKeymap(getActive().keys));
 
 /** Re-points the editor's language and shortcuts at whatever is loaded now. */
 function applyEditorMode() {
@@ -182,13 +191,16 @@ function createEditor(doc: string) {
     doc,
     parent: $("editor"),
     extensions: [
-      // Listed before vim() so Ctrl+Enter still wins over its key handling.
+      // First of all: CodeMirror runs every keymap (these below, basicSetup's) from one keydown handler, placed
+      // where the first keymap appears. Anything listed before vim() would put that handler ahead of Vim's, and
+      // keys both bind (Ctrl-D, Ctrl-U, Ctrl-F, ...) would do the CodeMirror thing in Vim mode. Keys Vim does not
+      // bind (Ctrl+Enter, Ctrl+Shift+F, snippet keys like Ctrl+Alt+M) still reach the keymaps below.
+      vimSlot.of(settings.editing === "vim" ? vim() : []),
       Prec.highest(keymap.of([
         { key: "Mod-Enter", run: () => (void compile(), true) },
         { key: "Mod-Shift-f", run: () => (void formatDocument(), true), preventDefault: true },
       ])),
-      snippetSlot.of(snippetKeys()), // before vim(), at the same precedence, so it wins
-      vimSlot.of(settings.editing === "vim" ? vim() : []),
+      snippetSlot.of(snippetKeys()), // ahead of basicSetup's keys; behind Vim's own, in Vim mode
       basicSetup,
       langSlot.of(languageFor()),
       wrapSlot.of(settings.wrap ? EditorView.lineWrapping : []),
@@ -196,16 +208,18 @@ function createEditor(doc: string) {
       syntaxHighlighting(softHighlight),
       keymap.of([indentWithTab]),
       EditorView.updateListener.of((u) => {
+        if (u.docChanged) trackSyncChanges(u.changes);
+        if (u.docChanged || u.selectionSet) updateSyncTick(true);
         if (!u.docChanged || loadingDoc) return;
         markStale();
-        pendingDoc = snippetsOpen
-          ? { kind: "snippets", path: SNIPPETS_CONFIG }
+        pendingDoc = configOpen !== null
+          ? { kind: "config", path: configOpen }
           : templateName !== null
             ? { kind: "template", path: templateName }
             : { kind: "document", path: docPath };
         clearTimeout(saveTimer);
         saveTimer = window.setTimeout(() => void flushSave().catch(() => {}), 800);
-        if (settings.autoCompile && !snippetsOpen) {
+        if (settings.autoCompile && configOpen === null) {
           clearTimeout(autoTimer);
           autoTimer = window.setTimeout(() => void compile(true), 1500);
         }
@@ -238,7 +252,7 @@ function applySettings() {
 /** Formats the LaTeX with tex-fmt. One undo step; refuses (and says why) if the text does not balance. */
 async function formatDocument() {
   if (!view) return;
-  if (snippetsOpen) return void editorNote("Format is for LaTeX; the snippets file is TOML");
+  if (configOpen !== null) return void editorNote("Format is for LaTeX documents and templates");
   const target = view;
   const startDoc = target.state.doc;
   const r = await formatDoc(startDoc, { wrap: settings.formatWrap, wrapLen: settings.formatWrapLen, indent: settings.formatIndent });
@@ -312,7 +326,7 @@ function setLog(text: string | null) {
   if (text !== null) lastLog = text;
   $("log").hidden = text === null;
   if (text !== null) $("log").textContent = text;
-  showCompileErrors(text !== null && !snippetsOpen ? parseCompileErrors(text) : []);
+  showCompileErrors(text !== null && configOpen === null ? parseCompileErrors(text) : []);
   renderBar();
 }
 
@@ -376,15 +390,57 @@ $("compile-log-toggle").addEventListener("click", () => {
 
 /** Bumped whenever the editor switches to a different document, template or the snippets file. */
 let viewEpoch = 0;
+// ---- forward search: a tick in the PDF margin beside what the cursor's line produced (SyncTeX) ----
+
+/** The text a compile was made from, and the edits since, so a cursor in today's text finds its line in that one. */
+type SyncBase = { doc: Text; changes: ChangeSet };
+let activeSync: { base: SyncBase; lines: Map<number, SyncSpan[]> } | null = null; // the PDF on screen
+let pendingSync: SyncBase | null = null; // the compile running now
+let syncLine = 0; // last line marked, so the preview only scrolls when the cursor changes line
+
+function trackSyncChanges(changes: ChangeSet) {
+  if (activeSync) activeSync.base.changes = activeSync.base.changes.compose(changes);
+  if (pendingSync) pendingSync.changes = pendingSync.changes.compose(changes);
+}
+
+function setSyncIndex(base: SyncBase, spans: SyncSpan[] | null) {
+  pendingSync = null;
+  if (!spans) return void resetSync();
+  const lines = new Map<number, SyncSpan[]>();
+  for (const s of spans) {
+    const at = lines.get(s.line);
+    if (at) at.push(s);
+    else lines.set(s.line, [s]);
+  }
+  activeSync = { base, lines };
+  updateSyncTick(false); // the cursor did not move; the PDF did, so don't scroll
+}
+
+function resetSync() {
+  activeSync = pendingSync = null;
+  syncLine = 0;
+}
+
+function updateSyncTick(scroll: boolean) {
+  if (!view || !activeSync || configOpen !== null) return showSyncTicks([], false);
+  const { base, lines } = activeSync;
+  // Back through the edits made since that compile, to the same place in the text it was made from.
+  const old = base.changes.invertedDesc.mapPos(view.state.selection.main.head, -1);
+  const line = base.doc.lineAt(old).number;
+  const target = syncLineFor(base.doc, line, (n) => lines.has(n));
+  showSyncTicks(target === null ? [] : lines.get(target)!, scroll && line !== syncLine);
+  syncLine = line;
+}
+
 /** A compile asked for while another was running; it runs afterwards, so the latest text always gets compiled. */
 let queuedCompile: { quiet: boolean } | null = null;
 
 /** `quiet` is for automatic compiles: a failure mid-typing shouldn't throw the error log at you. */
 async function compile(quiet = false) {
   if (!view) return;
-  if (snippetsOpen) {
-    // Nothing to typeset: save, validate and apply the snippets file instead.
-    pendingDoc = { kind: "snippets", path: SNIPPETS_CONFIG };
+  if (configOpen !== null) {
+    // Nothing to typeset: save, check and apply the config file instead.
+    pendingDoc = { kind: "config", path: configOpen };
     await flushSave();
     return;
   }
@@ -401,15 +457,19 @@ async function compile(quiet = false) {
   const path = docPath;
   const tname = templateName;
   const scratch = tname !== null;
+  const base: SyncBase = { doc: view.state.doc, changes: ChangeSet.empty(view.state.doc.length) };
+  pendingSync = base;
   try {
     const bytes = new Uint8Array(await call("compile", { user, path: scratch ? tname : path, source: source(), scratch }));
+    const spans = await call("take_synctex", {}).catch(() => null);
     if (epoch !== viewEpoch) return; // you moved on; this result belongs to something no longer open
     lastLog = "";
     setLog(null);
-    const { first, pages } = await renderPdf(bytes);
+    const { first } = await renderPdf(bytes);
+    setSyncIndex(base, spans);
     if (first) void (scratch ? saveTemplateThumb(tname, first) : savePreview(path, first));
     const wasStale = stale; // typed while compiling
-    setBar({ kind: "ok", text: `✓ Compiled ${new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })} · ${pages} page${pages === 1 ? "" : "s"}` });
+    setBar({ kind: "ok", text: `✓ Compiled ${new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` });
     if (wasStale) markStale();
   } catch (e) {
     if (epoch !== viewEpoch) return;
@@ -458,7 +518,7 @@ $("compile").addEventListener("click", () => void compile());
 // Documents live in the app's private data folder; this is how a PDF gets out.
 $("export-pdf").addEventListener("click", async () => {
   if (!view) return;
-  if (snippetsOpen) return void status("The snippets file has nothing to export");
+  if (configOpen !== null) return void status("This file has nothing to export");
   const target = templateName ?? docPath;
   let dest = await save({
     defaultPath: `${baseOf(target)}.pdf`,
@@ -487,7 +547,7 @@ const inbox = initInbox({
   api: () => api,
   user: () => user,
   settings: () => settings,
-  target: () => (templateName !== null || snippetsOpen ? null : docPath),
+  target: () => (templateName !== null || configOpen !== null ? null : docPath),
   pickInsertPoint: (what) => placement.pick(what),
   insertAt,
   status,
@@ -508,7 +568,7 @@ inboxRefresh.addEventListener("click", async () => {
 // ---- snippets: one user-owned TOML file (see default-snippets.toml) ----
 const snippetsUi = initSnippetsUi({
   errors: () => snippetErrors,
-  onEdit: () => void openSnippetsFile(),
+  onEdit: () => void openConfigFile("snippets"),
   onReset: resetSnippets,
 });
 
@@ -521,7 +581,7 @@ function applySnippetsText(text: string): boolean {
     view?.dispatch({ effects: snippetSlot.reconfigure(snippetKeys()) });
   }
   snippetsUi.render();
-  if (snippetsOpen) showSnippetStatus();
+  if (configOpen === "snippets") showSnippetStatus();
   return r.config !== null;
 }
 
@@ -540,13 +600,15 @@ function showSnippetStatus() {
 }
 
 const SNIPPETS_ORIGINAL_URL = "https://github.com/iscobar456/texture/blob/main/apps/desktop/src/default-snippets.toml";
-/** What was open before the snippets file, so Back can return to it. */
+/** What was open before the config file, so Back can return to it. */
 let snippetsReturn: { template: string | null } = { template: null };
 
-/** Shows the snippets bar above the editor only while the snippets file is the thing being edited. */
+/** Shows the bar above the editor (Back, Restore…) only while a config file is the thing being edited. */
 function syncSnippetsBar() {
-  $("snip-bar").hidden = !snippetsOpen;
-  $("editor").classList.toggle("snip-mode", snippetsOpen);
+  $("snip-bar").hidden = configOpen === null;
+  $("editor").classList.toggle("snip-mode", configOpen !== null);
+  $("snip-title").textContent = configOpen === "vim" ? "Vim mappings" : "Snippets file";
+  $("snip-original").hidden = configOpen !== "snippets"; // the Vim file's default is right in it, as comments
 }
 
 async function closeSnippetsFile() {
@@ -556,7 +618,8 @@ async function closeSnippetsFile() {
 }
 
 $("snip-back").addEventListener("click", () => void closeSnippetsFile());
-$("snip-restore").addEventListener("click", () => $<HTMLDialogElement>("snip-reset-dialog").showModal());
+$("snip-restore").addEventListener("click", () =>
+  $<HTMLDialogElement>(configOpen === "vim" ? "vim-reset-dialog" : "snip-reset-dialog").showModal());
 // Links to the website (terms, privacy policy) open in the browser, not the app's window.
 document.addEventListener("click", (e) => {
   const a = (e.target as Element | null)?.closest?.("a[data-url]") as HTMLAnchorElement | null;
@@ -566,21 +629,25 @@ document.addEventListener("click", (e) => {
 });
 $("snip-original").addEventListener("click", () => void openUrl(SNIPPETS_ORIGINAL_URL).catch(() => status("Could not open the browser")));
 
-async function openSnippetsFile() {
+/** Loads a config file into the editor. The Vim mappings file may not exist yet: it then starts from the default. */
+async function openConfigFile(name: ConfigFile) {
   await flushSave();
-  if (!snippetsOpen) snippetsReturn = { template: templateName };
-  const text = (await call("load_config", { user, name: SNIPPETS_CONFIG })) ?? DEFAULT_SNIPPETS_TOML;
+  if (configOpen === null) snippetsReturn = { template: templateName };
+  const fallback = name === "vim" ? DEFAULT_VIM_MAPPINGS : DEFAULT_SNIPPETS_TOML;
+  const text = (await call("load_config", { user, name: name === "vim" ? VIM_CONFIG : SNIPPETS_CONFIG })) ?? fallback;
   viewEpoch++;
-  snippetsOpen = true;
+  configOpen = name;
   templateName = null;
   syncSnippetsBar();
   if (view) setDoc(text);
   else createEditor(text);
   applyEditorMode();
-  $("pages").replaceChildren();
-  setDocLabel("", "Snippets file");
+  clearPreview();
+  resetSync();
+  setDocLabel("", name === "vim" ? "Vim mappings" : "Snippets file");
   markOpenItem(syncUi.getPending());
-  showSnippetStatus();
+  if (name === "vim") showVimStatus();
+  else showSnippetStatus();
   view?.focus();
 }
 
@@ -588,8 +655,56 @@ async function resetSnippets() {
   await flushSave();
   await call("save_config", { user, name: SNIPPETS_CONFIG, source: DEFAULT_SNIPPETS_TOML });
   applySnippetsText(DEFAULT_SNIPPETS_TOML);
-  if (snippetsOpen) setDoc(DEFAULT_SNIPPETS_TOML);
+  if (configOpen === "snippets") setDoc(DEFAULT_SNIPPETS_TOML);
   syncSoon();
+}
+
+// ---- Vim mappings: one user-owned vimrc-style file (see vim-mappings.ts) ----
+
+/** Reads the file and makes its good lines the active mappings. Returns whether it had no problems. */
+function applyVimText(text: string): boolean {
+  const r = parseVimMappings(text);
+  vimErrors = [...r.errors, ...applyVimMappings(r.lines)];
+  if (configOpen === "vim") showVimStatus();
+  return vimErrors.length === 0;
+}
+
+function showVimStatus() {
+  if (vimErrors.length) {
+    const n = vimErrors.length;
+    const text = `The Vim mappings have ${n} problem${n === 1 ? "" : "s"}. ` +
+      `Those lines are skipped; the rest are in use:\n\n${vimErrors.map((e) => `• ${e}`).join("\n")}`;
+    setBar({ kind: "failed", text: `✗ Vim mappings: ${n} problem${n === 1 ? "" : "s"}` });
+    setLog(text);
+  } else {
+    setLog(null);
+    lastLog = "";
+    setBar({ kind: "ok", text: "✓ Vim mappings applied" });
+  }
+}
+
+async function resetVimMappings() {
+  await flushSave();
+  await call("save_config", { user, name: VIM_CONFIG, source: DEFAULT_VIM_MAPPINGS });
+  applyVimText(DEFAULT_VIM_MAPPINGS);
+  if (configOpen === "vim") setDoc(DEFAULT_VIM_MAPPINGS);
+  syncSoon();
+}
+$("vim-reset-form").addEventListener("submit", (e) => {
+  if (((e as SubmitEvent).submitter as HTMLButtonElement | null)?.value === "ok") void resetVimMappings();
+});
+$("set-vim-edit").addEventListener("click", () => {
+  $<HTMLDialogElement>("settings-dialog").close();
+  void openConfigFile("vim");
+});
+
+/**
+ * At sign-in: the account's mappings, or none. (Always applied, so a previous account's mappings never carry
+ * over.) No file is created until you edit it, so accounts that never use Vim sync nothing for it.
+ */
+async function initVimMappings() {
+  const text = await call("load_config", { user, name: VIM_CONFIG });
+  if (!applyVimText(text ?? "")) status("Some of your Vim mappings have problems and are skipped. See Settings → Editor → Vim mappings.");
 }
 
 /** At sign-in: load the user's file, or create it from the defaults (plus any snippets from the old editor). */
@@ -793,7 +908,7 @@ $("delete-account-form").addEventListener("submit", async (e) => {
 const switcher = initSwitcher({
   docs: () => call("list_documents", { user }),
   recents,
-  current: () => (templateName === null && !snippetsOpen ? docPath : ""),
+  current: () => (templateName === null && configOpen === null ? docPath : ""),
   open: (path) => openDocument(path),
   create: async (path) => {
     await call("create_document", { user, path, template: await defaultTemplateName() });
@@ -875,13 +990,14 @@ async function openDocument(path: string) {
   viewEpoch++;
   docPath = path;
   templateName = null;
-  snippetsOpen = false;
+  configOpen = null;
   syncSnippetsBar();
   try { localStorage.setItem(lastKey(), path); } catch {}
   if (view) setDoc(text);
   else createEditor(text);
   applyEditorMode();
-  $("pages").replaceChildren();
+  clearPreview();
+  resetSync();
   resetBar();
   setDocLabel(splitPath(path).dir, splitPath(path).name, path);
   recordRecent(path);
@@ -896,12 +1012,13 @@ async function openTemplate(name: string) {
   const text = await call("read_template", { user, name }); // before any state changes, as in openDocument
   viewEpoch++;
   templateName = name;
-  snippetsOpen = false;
+  configOpen = null;
   syncSnippetsBar();
   if (view) setDoc(text);
   else createEditor(text);
   applyEditorMode();
-  $("pages").replaceChildren();
+  clearPreview();
+  resetSync();
   resetBar();
   setDocLabel("Template / ", name);
   markOpenItem(syncUi.getPending());
@@ -1007,7 +1124,7 @@ async function renderPicker() {
     cards.push(card);
   }
   for (const d of docs.filter((d) => parentOf(d.path) === pickerFolder)) {
-    const card = makeCard("doc" + (templateName === null && !snippetsOpen && d.path === docPath ? " current" : ""), d.path, "document", async () => {
+    const card = makeCard("doc" + (templateName === null && configOpen === null && d.path === docPath ? " current" : ""), d.path, "document", async () => {
       $<HTMLDialogElement>("picker").close();
       await openDocument(d.path);
     });
@@ -1473,7 +1590,7 @@ const syncUi = initSyncUi({
 
 /** Dot next to the open document's name while it has edits the server has not seen. */
 function markOpenItem(p: Pending) {
-  const dirty = snippetsOpen ? p.snippetsDirty : templateName !== null ? p.dirtyTemplates.has(templateName) : p.dirtyDocs.has(docPath);
+  const dirty = configOpen !== null ? p.dirtyConfigs.has(configOpen) : templateName !== null ? p.dirtyTemplates.has(templateName) : p.dirtyDocs.has(docPath);
   $("doc-dirty").hidden = !dirty;
 }
 
@@ -1523,7 +1640,7 @@ async function runPass() {
           templateName = r.to;
           setDocLabel("Template / ", r.to);
         }
-      } else if (templateName === null && !snippetsOpen) followMove(r.from, r.to);
+      } else if (templateName === null && configOpen === null) followMove(r.from, r.to);
     }
     // Reload the open document if the server copy replaced it. flushSave() above means no edits were lost.
     if (res.configsPulled.includes(SETTINGS_CONFIG)) await loadSyncedSettings();
@@ -1531,12 +1648,19 @@ async function runPass() {
       const t = await call("load_config", { user, name: SNIPPETS_CONFIG });
       if (t !== null) {
         applySnippetsText(t);
-        if (snippetsOpen) setDoc(t);
+        if (configOpen === "snippets") setDoc(t);
       }
     }
-    if (templateName === null && !snippetsOpen && res.pulled.includes(docPath)) setDoc(await call("load_source", { user, path: docPath }));
+    if (res.configsPulled.includes(VIM_CONFIG)) {
+      const t = await call("load_config", { user, name: VIM_CONFIG });
+      if (t !== null) {
+        applyVimText(t);
+        if (configOpen === "vim") setDoc(t);
+      }
+    }
+    if (templateName === null && configOpen === null && res.pulled.includes(docPath)) setDoc(await call("load_source", { user, path: docPath }));
     // The open document was deleted on another device (and had no local edits to keep it alive).
-    if (templateName === null && !snippetsOpen && docPath && res.removed.some((p) => remap(docPath, p, "\0") !== docPath)) await openAnyDocument();
+    if (templateName === null && configOpen === null && docPath && res.removed.some((p) => remap(docPath, p, "\0") !== docPath)) await openAnyDocument();
     if ($<HTMLDialogElement>("picker").open) void refreshPicker();
     if (res.errors.length) console.warn("sync errors", res.errors);
     if (res.conflicts.length) status(`Conflict: server version kept as "${res.conflicts.join('", "')}"`);
@@ -1585,20 +1709,26 @@ async function start(userId: string) {
   $("app").hidden = false;
 
   syncUi.start();
-  await startLatexSetup(); // first run: downloads LaTeX support files, dialog shows progress
   // A device that already holds documents opens straight away and syncs behind the scenes, so a slow or dead
   // connection never delays getting to work. An empty one (a new device, or a new account) waits for the first
   // sync, so it restores what the account has instead of inventing a document the server already holds.
-  if ((await call("list_documents", { user })).length) void doSync();
+  const restoring = !(await call("list_documents", { user })).length;
+  // First run: downloads LaTeX support files, and a dialog shows progress. Not over the restore, though: it is
+  // modal, so it would hide the restore note and the window behind it until you dismissed it.
+  if (restoring) holdLatexDialog(true);
+  await startLatexSetup();
+  if (!restoring) void doSync();
   else {
     $("startup-note").hidden = false;
     try {
       await doSync();
     } finally {
       $("startup-note").hidden = true;
+      holdLatexDialog(false);
     }
   }
   await initSnippets();
+  await initVimMappings().catch((e) => console.warn("could not load the Vim mappings", e));
   await loadSyncedSettings().catch((e) => console.warn("could not load the synced settings", e));
 
   const docs = await call("list_documents", { user });

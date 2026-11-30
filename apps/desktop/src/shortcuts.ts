@@ -117,7 +117,7 @@ function sections(vimOn: boolean): Section[] {
     {
       title: "Vim mode",
       note: vimOn
-        ? "Vim is on. Common commands are listed; most standard Vim commands work."
+        ? "Vim is on. Common commands are listed; most standard Vim commands work. Where Vim has its own Ctrl key (Ctrl-D, Ctrl-U, Ctrl-F, Ctrl-A, Ctrl-Y, ...), it wins over the editor shortcuts above. Add your own mappings under Settings → Editor → Vim mappings."
         : "Vim is off (Settings → Default editing mode). These apply once you turn it on.",
       rows: [
         ["Escape", "Back to normal mode"],

@@ -92,11 +92,15 @@ function ago(iso: string): string {
 type Section = "pending" | "used" | "trash";
 
 const TRASH_DAYS = 7;
+/** The Used list only grows, so it loads this many at a time ("Show more"). */
+const USED_PAGE = 20;
 
 export function initInbox(deps: InboxDeps) {
   const list = $("inbox-list");
   let lists: Record<Section, Photo[]> = { pending: [], used: [], trash: [] };
   let tab: Section = "pending"; // which list the sidebar shows
+  let usedTotal = 0; // all used photos, of which lists.used holds the most recent
+  let usedWanted = USED_PAGE; // how many of them a reload fetches, so pages already shown stay shown
   /** Pending photos already announced; null until the first load, so existing photos never trigger a toast. */
   let seen: Set<string> | null = null;
   let purged = false;
@@ -210,12 +214,13 @@ export function initInbox(deps: InboxDeps) {
       const [pending, used, trash] = await withTimeout(
         Promise.all([
           deps.api().listPending(),
-          deps.api().listUsed().catch(() => [] as Photo[]),
+          deps.api().listUsed(0, usedWanted).catch(() => ({ photos: [] as Photo[], total: 0 })),
           deps.api().listTrashed().catch(() => [] as Photo[]),
         ]),
         15_000,
       );
-      lists = { pending: applyOrder(pending), used, trash };
+      lists = { pending: applyOrder(pending), used: used.photos, trash };
+      usedTotal = used.total;
       render();
       deps.onCount(pending.length);
       announce(pending);
@@ -224,7 +229,7 @@ export function initInbox(deps: InboxDeps) {
       const undelivered = pending.filter((p) => p.delivered_at === null).map((p) => p.id);
       if (undelivered.length) deps.api().markDelivered(undelivered).catch(() => {});
       // Housekeeping, once the list is on screen.
-      const keep = [...pending, ...used, ...trash].map((p) => p.id);
+      const keep = [...pending, ...used.photos, ...trash].map((p) => p.id);
       call("thumb_prune", { user: deps.user(), keep }).catch(() => {});
       for (const [id, url] of thumbs) if (!keep.includes(id)) { URL.revokeObjectURL(url); thumbs.delete(id); }
       if (!purged) {
@@ -264,11 +269,34 @@ export function initInbox(deps: InboxDeps) {
     const parts: HTMLElement[] = [];
     if (lists[tab].length) {
       parts.push(bar(tab), ...lists[tab].map((p) => card(p, tab)));
+      if (tab === "used" && lists.used.length < usedTotal) parts.push(moreButton());
     } else {
       parts.push(emptyState(tab));
     }
     list.replaceChildren(...parts);
     applySelection();
+  }
+
+  /** Loads the next page of the Used list onto the end of it. */
+  function moreButton() {
+    const b = document.createElement("button");
+    b.className = "inbox-more";
+    b.textContent = `Show more (${usedTotal - lists.used.length} older)`;
+    b.addEventListener("click", async () => {
+      b.disabled = true;
+      try {
+        const page = await deps.api().listUsed(lists.used.length, USED_PAGE);
+        const have = new Set(lists.used.map((p) => p.id));
+        lists.used = [...lists.used, ...page.photos.filter((p) => !have.has(p.id))];
+        usedTotal = page.total;
+        usedWanted = Math.max(usedWanted, lists.used.length);
+        render();
+      } catch {
+        b.disabled = false;
+        toast("Could not load more photos");
+      }
+    });
+    return b;
   }
 
   // ---- reordering the inbox (per device for now) ----
@@ -581,7 +609,7 @@ export function initInbox(deps: InboxDeps) {
       b.setAttribute("aria-selected", String(on));
       b.tabIndex = on ? 0 : -1;
       b.classList.toggle("on", on);
-      const n = lists[which].length;
+      const n = which === "used" ? Math.max(usedTotal, lists.used.length) : lists[which].length;
       const c = b.querySelector<HTMLElement>(".count")!;
       c.textContent = String(n);
       c.hidden = n === 0;

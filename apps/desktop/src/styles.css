@@ -31,7 +31,10 @@ main > * { min-height: 0; overflow: auto; border-right: 1px solid #8884; }
 #editor-note[hidden] { display: none; }
 #editor .cm-scroller { font-family: ui-monospace, monospace; }
 #preview { background: #8882; padding: 8px; }
-#pages canvas { display: block; width: 100%; margin: 0 auto 8px; box-shadow: 0 1px 4px #0004; background: white; }
+#pages .page { position: relative; width: 100%; margin: 0 auto 8px; }
+#pages canvas { display: block; width: 100%; box-shadow: 0 1px 4px #0004; background: white; }
+/* Where the editor's cursor is (SyncTeX): a bar in the left margin beside those typeset lines. */
+.sync-tick { position: absolute; width: 3px; min-height: 6px; border-radius: 2px; background: var(--accent); opacity: .75; pointer-events: none; }
 #log { white-space: pre-wrap; color: var(--danger); font-size: .8em; }
 /* the head and tabs stay put and only the list under them scrolls, so no card ever shows around the tabs */
 #inbox { display: flex; flex-direction: column; padding: 8px 0 0; overflow: hidden; border-right: none; }
@@ -205,6 +208,7 @@ main > * { min-height: 0; overflow: auto; border-right: 1px solid #8884; }
 .ocr-prompt-body .row { display: flex; align-items: center; gap: 8px; }
 .ocr-prompt-body .row .spacer { flex: 1; }
 .settings .ocr-key-head { display: flex; align-items: center; justify-content: space-between; }
+.settings .set-inline { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .ocr-key-head label { font-weight: 600; }
 .key-badge { display: inline-flex; align-items: center; gap: 6px; font-size: .85em; opacity: .85; }
 .key-badge::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: #8889; }
@@ -354,7 +358,7 @@ kbd { display: inline-block; padding: 0 6px; border: 1px solid #8886; border-bot
 .preview-full .icon-compress, #preview.full .preview-full .icon-expand { display: none; }
 #preview.full .preview-full .icon-compress { display: block; }
 #preview.full { position: fixed; inset: 0; z-index: 60; padding: 16px; border: none; background: var(--bg); }
-#preview.full #pages canvas { width: min(100%, 1100px); margin: 0 auto 12px; }
+#preview.full #pages .page { width: min(100%, 1100px); margin: 0 auto 12px; }
 
 /* preview: scrolling area + compile status bar along the bottom */
 #preview { display: flex; flex-direction: column; padding: 0; overflow: hidden; }
@@ -440,13 +444,13 @@ dialog .row { margin-top: 8px; }
 
 /* buttons: secondary by default, accent for the confirming action, red for destructive ones */
 :is(dialog .row button, .dlg-head > button:not(.icon-btn), #sync-now, #snip-edit, #snip-reset, #settings-reset,
-    #set-ocr-save, #set-ocr-test, #set-ocr-remove, #set-ocr-show, #set-ocr-prompt-edit, #set-delete-account, #ocr-prompt-reset, #login button) {
+    #set-ocr-save, #set-ocr-test, #set-ocr-remove, #set-ocr-show, #set-ocr-prompt-edit, #set-vim-edit, #set-delete-account, #ocr-prompt-reset, #login button) {
   height: var(--ctl-h); padding: 0 12px; border: 1px solid var(--border); border-radius: var(--radius);
   background: var(--hover); color: inherit; cursor: pointer; white-space: nowrap; }
 :is(dialog .row button, .dlg-head > button:not(.icon-btn), #sync-now, #snip-edit, #snip-reset, #settings-reset,
-    #set-ocr-save, #set-ocr-test, #set-ocr-remove, #set-ocr-show, #set-ocr-prompt-edit, #set-delete-account, #ocr-prompt-reset, #login button):hover:not(:disabled) { background: var(--press); }
+    #set-ocr-save, #set-ocr-test, #set-ocr-remove, #set-ocr-show, #set-ocr-prompt-edit, #set-vim-edit, #set-delete-account, #ocr-prompt-reset, #login button):hover:not(:disabled) { background: var(--press); }
 :is(dialog .row button, .dlg-head > button, #snip-edit, #snip-reset, #settings-reset,
-    #set-ocr-save, #set-ocr-test, #set-ocr-remove, #set-ocr-show, #set-ocr-prompt-edit, #set-delete-account, #ocr-prompt-reset, #login button):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+    #set-ocr-save, #set-ocr-test, #set-ocr-remove, #set-ocr-show, #set-ocr-prompt-edit, #set-vim-edit, #set-delete-account, #ocr-prompt-reset, #login button):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 #sync-now:focus-visible:not(:disabled) { background: var(--press); outline: none; }
 :is(dialog .row button, #sync-now, #login button, .ocr-key button):disabled { opacity: .5; cursor: default; }
 dialog .row button[value="ok"], dialog .row button.primary, #set-ocr-save, .dlg-head > button.primary, #login button {
@@ -505,6 +509,11 @@ dialog .row button[value="ok"], dialog .row button.primary, #set-ocr-save, .dlg-
 .inbox-empty-icon { opacity: .35; margin-bottom: 4px; }
 .inbox-empty-title { font-weight: 500; opacity: .85; }
 #inbox.collapsed .inbox-empty { display: none; }
+.inbox-more { display: block; width: 100%; height: var(--ctl-h); margin: 4px 0 12px; border: 1px solid var(--border); border-radius: var(--radius);
+  background: var(--hover); color: inherit; cursor: pointer; font-size: .9em; }
+.inbox-more:hover:not(:disabled) { background: var(--press); }
+.inbox-more:disabled { opacity: .6; cursor: default; }
+#inbox.collapsed .inbox-more { display: none; }
 
 /* photo viewer */
 #viewer { width: min(1100px, 94vw); height: min(800px, 92vh); }

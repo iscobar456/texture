@@ -182,17 +182,22 @@ export function createApi(url: string, anonKey: string, opts: ApiOptions = {}) {
       if (error) throw error;
       return data as Photo[];
     },
-    /** Photos already inserted, most recently used first. Older rows without a date fall back to their arrival time. */
-    async listUsed(limit = 20): Promise<Photo[]> {
-      const { data, error } = await sb
+    /**
+     * One page of the photos already inserted, most recently used first (older rows without a date fall back to
+     * their arrival time), and how many there are in all. This list only grows, so it is read a page at a time.
+     */
+    async listUsed(offset = 0, limit = 20): Promise<{ photos: Photo[]; total: number }> {
+      const { data, error, count } = await sb
         .from("photos")
-        .select("*")
+        .select("*", { count: "exact" })
         .eq("status", "imported")
         .order("imported_at", { ascending: false, nullsFirst: false })
         .order("created_at", { ascending: false })
-        .limit(limit);
+        .order("id") // a fixed order, so pages never overlap or skip photos used at the same moment
+        .range(offset, offset + limit - 1);
       if (error) throw error;
-      return data as Photo[];
+      const photos = data as Photo[];
+      return { photos, total: count ?? offset + photos.length };
     },
     async listTrashed(): Promise<Photo[]> {
       const { data, error } = await sb.from("photos").select("*").eq("status", "trashed").order("trashed_at", { ascending: false });

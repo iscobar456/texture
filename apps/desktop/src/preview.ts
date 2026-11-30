@@ -39,9 +39,13 @@ export function initPreviewZoom() {
 /** Pixels per PDF point: 2 is crisp at 100%; zoomed-in pages get more, up to a cap that keeps long documents affordable. */
 const renderScale = () => Math.min(4, 2 * Math.max(1, zoom));
 
+/** Each page drawn in the preview, with its size in PDF points (what SyncTeX positions are measured in). */
+let shown: { box: HTMLElement; width: number; height: number }[] = [];
+
 /** Draws every page into the preview pane. Returns the first page (for thumbnails) and the page count. */
 export async function renderPdf(data: Uint8Array): Promise<{ first: HTMLCanvasElement | undefined; pages: number }> {
   const pdf = await pdfjs.getDocument({ data }).promise;
+  const drawn: typeof shown = [];
   const canvases: HTMLCanvasElement[] = [];
   for (let n = 1; n <= pdf.numPages; n++) {
     const page = await pdf.getPage(n);
@@ -50,10 +54,47 @@ export async function renderPdf(data: Uint8Array): Promise<{ first: HTMLCanvasEl
     canvas.width = viewport.width;
     canvas.height = viewport.height;
     await page.render({ canvas, viewport }).promise;
+    const box = document.createElement("div");
+    box.className = "page";
+    box.append(canvas);
+    const size = page.getViewport({ scale: 1 });
+    drawn.push({ box, width: size.width, height: size.height });
     canvases.push(canvas);
   }
-  $("pages").replaceChildren(...canvases); // swap at the end to avoid flicker
+  shown = drawn;
+  $("pages").replaceChildren(...drawn.map((p) => p.box)); // swap at the end to avoid flicker
   return { first: canvases[0], pages: canvases.length };
+}
+
+/** Empties the preview pane (switching documents). */
+export function clearPreview() {
+  shown = [];
+  $("pages").replaceChildren();
+}
+
+/**
+ * Marks where the editor's cursor is in the PDF: a tick in the left margin beside each span, placed in percentages
+ * of the page so zooming needs nothing. `scroll` brings the first one into view, but only if it is off-screen.
+ */
+export function showSyncTicks(spans: { page: number; x: number; top: number; bottom: number }[], scroll: boolean) {
+  for (const old of document.querySelectorAll("#pages .sync-tick")) old.remove();
+  let first: HTMLElement | undefined;
+  for (const s of spans) {
+    const page = shown[s.page - 1];
+    if (!page) continue;
+    const tick = document.createElement("div");
+    tick.className = "sync-tick";
+    tick.style.left = `${(Math.max(2, s.x - 9) / page.width) * 100}%`;
+    tick.style.top = `${(s.top / page.height) * 100}%`;
+    tick.style.height = `${((s.bottom - s.top) / page.height) * 100}%`;
+    page.box.append(tick);
+    first ??= tick;
+  }
+  if (scroll && first) {
+    const view = $("preview-scroll").getBoundingClientRect();
+    const r = first.getBoundingClientRect();
+    if (r.top < view.top || r.top > view.bottom - 16) first.scrollIntoView({ block: "center", behavior: "smooth" });
+  }
 }
 
 /** A page canvas shrunk to a 360px-wide PNG, for thumbnails. */

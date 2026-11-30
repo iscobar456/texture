@@ -2,6 +2,7 @@ mod compile;
 mod format;
 mod latex;
 mod ocr;
+mod synctex;
 
 use std::cell::Cell;
 use std::fs;
@@ -402,8 +403,9 @@ fn walk(dir: &std::path::Path, prefix: &str, docs: &mut Vec<DocInfo>, folders: &
 
 // ---- synced config files (the snippets file, and the settings that follow the account) ----
 
-/// Only these can be read or written, so a name from the frontend never becomes an arbitrary path.
-const CONFIG_NAMES: [&str; 2] = ["snippets", "settings"];
+/// Only these can be read or written, so a name from the frontend never becomes an arbitrary path. Keep in step
+/// with `CONFIG_NAMES` in sync.ts. (`vim` holds vimrc-style lines; every config is stored as `<name>.toml`.)
+const CONFIG_NAMES: [&str; 3] = ["snippets", "settings", "vim"];
 
 /// `<user_dir>/.config/<name>.toml` plus its sync state beside it.
 fn config_paths(app: &tauri::AppHandle, user: &str, name: &str) -> Result<(PathBuf, PathBuf), String> {
@@ -1357,6 +1359,7 @@ pub fn run() {
             delete_local_account,
             compile::compile,
             compile::cancel_compile,
+            compile::take_synctex,
             compile::export_pdf,
             format::format_tex,
             thumb_get,

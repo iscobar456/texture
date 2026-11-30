@@ -99,8 +99,14 @@ const fixId = (id: string) => (id.startsWith("~") ? `!${id.slice(1)}` : id);
  * Items that predate ids are matched to the server row with their path once, then keep that id.
  * Throws if the network is unreachable; callers treat that as "offline".
  */
+/**
+ * Config files this version knows (`CONFIG_NAMES` in lib.rs). One made by a newer version is left alone on the
+ * server instead of failing every pass here (lib.rs would refuse to store it).
+ */
+const CONFIG_NAMES = ["snippets", "settings", "vim"];
+
 async function syncKind(api: Api, user: string, kind: DocKind, out: SyncResult): Promise<() => Promise<void>> {
-  const rows = await api.listDocs(kind);
+  const rows = (await api.listDocs(kind)).filter((d) => kind !== "config" || CONFIG_NAMES.includes(d.path));
   const remote = new Map<string, RemoteDoc>(rows.map((d) => [d.id, d]));
   const livePath = new Map(rows.filter((d) => !d.deleted_at).map((d) => [d.path, d]));
   const items = (await invoke<LocalDoc[]>(LIST_CMD[kind], { user })).filter((d) => !d.builtin);

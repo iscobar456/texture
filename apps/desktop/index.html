@@ -60,7 +60,7 @@
         <section id="editor">
           <div id="snip-bar" hidden>
             <button type="button" id="snip-back" title="Back to what you were editing">← Back</button>
-            <strong>Snippets file</strong>
+            <strong id="snip-title">Snippets file</strong>
             <span class="spacer"></span>
             <button type="button" id="snip-original" title="Open the default snippets file on GitHub">View original ↗</button>
             <button type="button" id="snip-restore">Restore to default…</button>
@@ -147,6 +147,14 @@
       </form>
     </dialog>
 
+    <dialog id="vim-reset-dialog">
+      <form method="dialog" id="vim-reset-form">
+        <h3>Restore Vim mappings</h3>
+        <p>Replace your Vim mappings with the starting file (all comments, so no mappings)? Anything you added is lost, on your other devices too.</p>
+        <div class="row"><button type="button" class="cancel">Cancel</button><button value="ok">Restore</button></div>
+      </form>
+    </dialog>
+
     <dialog id="settings-dialog">
       <form method="dialog" id="settings-form" class="settings">
         <div class="settings-head">
@@ -175,6 +183,10 @@
           <label>Font size <input id="set-font" type="number" min="10" max="28" step="1" /></label>
           <label><input type="checkbox" id="set-wrap" /> Wrap long lines</label>
           <label><input type="checkbox" id="set-linenos" /> Show line numbers</label>
+          <div class="set-inline">
+            <span>Vim mappings <span class="muted">(inoremap jk &lt;Esc&gt;, …)</span></span>
+            <button type="button" id="set-vim-edit">Edit…</button>
+          </div>
         </section>
         <section class="set-group">
           <h3>Format document</h3>

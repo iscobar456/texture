@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use tauri::ipc::Response;
 
-use crate::{ensure_doc_dir, latex, read_template, user_dir, write_atomic};
+use crate::{ensure_doc_dir, latex, read_template, synctex, user_dir, write_atomic};
 
 /// Longest a single engine run may take. A document that loops forever would otherwise hold the compile for good;
 /// the limit is generous because tectonic may fetch a package it has not used before.
@@ -95,7 +95,7 @@ fn run_child(mut cmd: Command, cancellable: bool, limit: Duration) -> std::io::R
 /// Runs the LaTeX engine in `dir`: the bundled tectonic, else one on PATH, else pdflatex.
 fn run_engine(dir: &Path, cancellable: bool) -> Result<Output, String> {
     latex::wait_for_setup(); // the first-run download may still be going
-    let tectonic_args: &[&str] = &["-X", "compile", "--keep-logs", "main.tex"];
+    let tectonic_args: &[&str] = &["-X", "compile", "--keep-logs", "--synctex", "main.tex"];
     let mut attempts: Vec<(PathBuf, &[&str])> = Vec::new();
     if let Some(bundled) = latex::bundled_tectonic() {
         attempts.push((bundled, tectonic_args));
@@ -103,7 +103,7 @@ fn run_engine(dir: &Path, cancellable: bool) -> Result<Output, String> {
     attempts.push(("tectonic".into(), tectonic_args));
     attempts.push((
         "pdflatex".into(),
-        &["-interaction=nonstopmode", "-halt-on-error", "main.tex"],
+        &["-interaction=nonstopmode", "-halt-on-error", "-synctex=1", "main.tex"],
     ));
     for (bin, args) in attempts {
         let mut cmd = Command::new(&bin);
@@ -120,7 +120,8 @@ fn run_engine(dir: &Path, cancellable: bool) -> Result<Output, String> {
     Err("No LaTeX engine found. Texture normally bundles tectonic; otherwise install tectonic or a TeX Live with pdflatex.".into())
 }
 
-/// Compile `source` and return the PDF bytes. Prefers tectonic, falls back to pdflatex.
+/// Compile `source` and return the PDF bytes, plus where each source line landed (read while the folder is still
+/// ours, so it belongs to this very run). Prefers tectonic, falls back to pdflatex.
 fn build_pdf(
     app: &tauri::AppHandle,
     user: &str,
@@ -128,7 +129,7 @@ fn build_pdf(
     source: &str,
     scratch: Option<&str>,
     cancellable: bool,
-) -> Result<Vec<u8>, String> {
+) -> Result<(Vec<u8>, Option<Vec<synctex::Span>>), String> {
     // Templates have no folder of their own, so they compile in a throwaway directory.
     let dir = if let Some(name) = scratch {
         let d = user_dir(app, user)?.join(name);
@@ -139,6 +140,8 @@ fn build_pdf(
     };
     let _in_use = lock_dir(&dir);
     write_atomic(dir.join("main.tex"), source)?;
+    let sync_file = dir.join("main.synctex.gz");
+    let _ = fs::remove_file(&sync_file); // never read a previous run's
 
     let out = run_engine(&dir, cancellable)?;
     if !out.status.success() {
@@ -146,10 +149,15 @@ fn build_pdf(
             + &String::from_utf8_lossy(&out.stderr);
         return Err(log);
     }
-    fs::read(dir.join("main.pdf")).map_err(|e| e.to_string())
+    let pdf = fs::read(dir.join("main.pdf")).map_err(|e| e.to_string())?;
+    Ok((pdf, synctex::read(&sync_file)))
 }
 
-/// The editor's compile. Only this one can be cancelled (`cancel_compile`).
+/// SyncTeX spans from the editor's last successful compile, until `take_synctex` collects them.
+static LAST_SYNCTEX: Mutex<Option<Vec<synctex::Span>>> = Mutex::new(None);
+
+/// The editor's compile. Only this one can be cancelled (`cancel_compile`). The PDF goes back as raw bytes; the
+/// window then collects the matching SyncTeX spans with `take_synctex` (its compiles never overlap).
 #[tauri::command(async)]
 pub fn compile(
     app: tauri::AppHandle,
@@ -159,7 +167,19 @@ pub fn compile(
     scratch: bool,
 ) -> Result<Response, String> {
     CANCEL.store(false, Ordering::SeqCst); // a Cancel pressed when nothing was running must not stop this one
-    build_pdf(&app, &user, &path, &source, scratch.then_some(".scratch"), true).map(Response::new)
+    let result = build_pdf(&app, &user, &path, &source, scratch.then_some(".scratch"), true);
+    let (pdf, spans) = match result {
+        Ok(r) => (Ok(r.0), r.1),
+        Err(e) => (Err(e), None),
+    };
+    *LAST_SYNCTEX.lock().unwrap_or_else(|e| e.into_inner()) = spans;
+    pdf.map(Response::new)
+}
+
+/// Where each source line landed in the PDF the last `compile` returned; None if that compile had no SyncTeX data.
+#[tauri::command]
+pub fn take_synctex() -> Option<Vec<synctex::Span>> {
+    LAST_SYNCTEX.lock().unwrap_or_else(|e| e.into_inner()).take()
 }
 
 /// Stops the editor's compile, if one is running; it then fails with "Compile cancelled".
@@ -172,7 +192,7 @@ pub fn cancel_compile() {
 #[tauri::command(async)]
 pub fn compile_template_preview(app: tauri::AppHandle, user: String, name: String) -> Result<Response, String> {
     let source = read_template(app.clone(), user.clone(), name)?;
-    build_pdf(&app, &user, "", &source, Some(".scratch-thumbs"), false).map(Response::new)
+    build_pdf(&app, &user, "", &source, Some(".scratch-thumbs"), false).map(|(pdf, _)| Response::new(pdf))
 }
 
 /// Compiles and writes the PDF to `dest`, a location the user picked. This is the only way a PDF leaves the app.
@@ -185,7 +205,7 @@ pub fn export_pdf(
     scratch: bool,
     dest: String,
 ) -> Result<(), String> {
-    let pdf = build_pdf(&app, &user, &path, &source, scratch.then_some(".scratch"), false)?;
+    let (pdf, _) = build_pdf(&app, &user, &path, &source, scratch.then_some(".scratch"), false)?;
     write_atomic(dest, pdf)
 }
 

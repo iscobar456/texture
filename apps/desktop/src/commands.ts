@@ -28,6 +28,8 @@ export type DocInfo = SyncState & {
 export type FolderInfo = SyncState;
 export type TemplateInfo = SyncState & { builtin: boolean; has_preview: boolean; preview_at: string | null; preview_dirty: boolean };
 export type ConfigInfo = { path: string; dirty: boolean; remote_at: string | null };
+/** Part of a PDF page that one source line produced, in PDF points from the page's top-left (`synctex::Span`). */
+export type SyncSpan = { line: number; page: number; x: number; top: number; bottom: number };
 export type Tombstone = { kind: DocKind; path: string; id?: string | null; remote_at: string };
 
 type U = { user: string };
@@ -71,6 +73,7 @@ export type Commands = {
   mark_images_synced: [Doc & { names: string[] }, void];
   // compile, export, format
   compile: [Doc & { source: string; scratch: boolean }, ArrayBuffer];
+  take_synctex: [Record<string, never>, SyncSpan[] | null];
   export_pdf: [Doc & { source: string; scratch: boolean; dest: string }, void];
   format_tex: [{ text: string; wrap: boolean; wraplen: number; indent: string }, string];
   // inbox thumbnails, OCR key
