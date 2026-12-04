@@ -144,13 +144,30 @@ export function initLayout() {
 
   // ---- preview full screen ----
   // Fills the window with the preview and also puts the window itself in full screen. F11 toggles it,
-  // Esc leaves both.
+  // Esc leaves both. The editor takes no input meanwhile.
   const fullBtn = $<HTMLButtonElement>("preview-full");
   let windowWasFullscreen = false;
+  /** What had focus in the editor pane when full screen began, to give it back afterwards. */
+  let editorFocus: HTMLElement | null = null;
+
+  /** The editor is only covered by the full-screen preview, so without this keys would still type into it. */
+  function lockEditor(on: boolean) {
+    if (on) {
+      const active = document.activeElement as HTMLElement | null;
+      editorFocus = active && editor.contains(active) ? active : null;
+      editorFocus?.blur();
+      editor.inert = true;
+    } else {
+      editor.inert = false;
+      editorFocus?.focus({ preventScroll: true });
+      editorFocus = null;
+    }
+  }
 
   async function setPreviewFull(on: boolean) {
     if (preview.classList.contains("full") === on) return;
     preview.classList.toggle("full", on);
+    lockEditor(on);
     fullBtn.setAttribute("aria-pressed", String(on));
     fullBtn.title = on ? "Exit full screen (F11 or Esc)" : "Full screen (F11)";
     try {
