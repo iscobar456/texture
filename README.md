@@ -2,7 +2,7 @@
 
 Write homework as LaTeX on your desktop, and pull in photos of paper or whiteboard work taken on your phone. The final output is a PDF.
 
-- **Desktop** (Tauri 2): CodeMirror editor (optional Vim mode), live PDF preview, templates, user-defined snippets, and a photo inbox. Photos can be inserted as figures or transcribed to LaTeX with your own Anthropic API key.
+- **Desktop** (Tauri 2): CodeMirror editor (optional Vim mode), live PDF preview, templates, user-defined snippets, and a photo inbox. Photos can be inserted as figures or transcribed to LaTeX with your own Anthropic or OpenAI API key.
 - **Mobile** (Flutter): sign in, take or pick a photo, rotate and crop it, and upload it to your inbox.
 - **Backend** (Supabase): auth, Postgres with row-level security, and private storage. Documents are local-first and sync when online.
 
@@ -35,7 +35,7 @@ npm run tauri build   # produce a release bundle
 
 Compiling uses a bundled [Tectonic](https://tectonic-typesetting.github.io/) sidecar. `tauri dev` and `tauri build` download it automatically. For a bare `cargo build`, run `node scripts/fetch-tectonic.mjs` once first. The first compile on a machine needs internet access and takes about a minute while Tectonic fetches and caches TeX support files.
 
-To use photo transcription, add your own Anthropic API key in Settings → Photo OCR. The key stays on your device.
+To use photo transcription, choose a model in Settings → Photo OCR and add your own API key for its provider (Anthropic or OpenAI). The key stays on your device.
 
 #### Opening the macOS app
 

@@ -28,16 +28,28 @@ const LEGACY_EDITOR_THEMES: Record<string, [Palette, "light" | "dark"]> = {
   "one-dark": ["tokyo-night", "dark"],
 };
 
+/** Whose API a model runs on; each needs the user's own key. */
+export const OCR_PROVIDERS = {
+  anthropic: { name: "Anthropic", keyPlaceholder: "sk-ant-…" },
+  openai: { name: "OpenAI", keyPlaceholder: "sk-…" },
+} as const;
+export type OcrProvider = keyof typeof OCR_PROVIDERS;
+
 /**
- * Models offered for handwriting OCR, with $ per million tokens (input, output) from Anthropic's price list.
- * The Rust side keeps its own allowlist (OCR_MODELS in lib.rs); keep the two in step.
+ * Models offered for handwriting OCR, with $ per million tokens (input, output) from each provider's price list.
+ * The Rust side keeps its own allowlist (OCR_MODELS in ocr.rs); keep the two in step.
  */
 export const OCR_MODELS = [
-  ["claude-haiku-5-5", "Haiku 5.5 - cheapest (about $0.001 per photo)", 0.1, 0.5],
-  ["claude-sonnet-5-5", "Sonnet 5.5 - balanced (about 1¢ per photo)", 2, 10],
-  ["claude-opus-5-5", "Opus 5.5 - most accurate (about 3¢ per photo)", 4, 20],
+  ["claude-haiku-5-5", "Haiku 5.5 - cheapest (about $0.001 per photo)", 0.1, 0.5, "anthropic"],
+  ["claude-sonnet-5-5", "Sonnet 5.5 - balanced (about 1¢ per photo)", 2, 10, "anthropic"],
+  ["claude-opus-5-5", "Opus 5.5 - most accurate (about 3¢ per photo)", 4, 20, "anthropic"],
+  ["gpt-6-luna", "GPT-6 Luna - cheapest", 0.1, 0.5, "openai"],
+  ["gpt-6.2-sol", "GPT-6.2 Sol - balanced", 2, 10, "openai"],
+  ["gpt-6.2-astra", "GPT-6.2 Astra - most accurate", 8, 40, "openai"],
 ] as const;
 export type OcrModel = (typeof OCR_MODELS)[number][0];
+
+export const providerOf = (model: OcrModel): OcrProvider => OCR_MODELS.find(([v]) => v === model)![4];
 
 export const OCR_PROMPT_MAX = 4000;
 

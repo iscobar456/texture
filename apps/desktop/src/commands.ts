@@ -8,6 +8,7 @@
  */
 import { invoke } from "@tauri-apps/api/core";
 import type { DocKind } from "@texture/api";
+import type { OcrProvider } from "./settings";
 
 /** Sync state every local item carries (`Meta` in lib.rs). */
 export type SyncState = {
@@ -79,9 +80,9 @@ export type Commands = {
   // inbox thumbnails, OCR key
   thumb_get: [U & { id: string }, ArrayBuffer];
   thumb_prune: [U & { keep: string[] }, void];
-  set_api_key: [U & { key: string }, void];
-  has_api_key: [U, boolean];
-  test_api_key: [U, void];
+  set_api_key: [U & { provider: OcrProvider; key: string }, void];
+  has_api_key: [U & { provider: OcrProvider }, boolean];
+  test_api_key: [U & { provider: OcrProvider }, void];
 };
 
 export function call<K extends keyof Commands>(name: K, args: Commands[K][0]): Promise<Commands[K][1]> {

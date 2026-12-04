@@ -51,7 +51,7 @@ import { initSyncUi, type Pending } from "./sync-ui";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import {
-  DEFAULTS, THEMES, OCR_MODELS, OCR_PROMPT_MAX, SETTINGS_CONFIG, applyAppearance, applySyncedSettings, loadSettings,
+  DEFAULTS, THEMES, OCR_MODELS, OCR_PROVIDERS, OCR_PROMPT_MAX, SETTINGS_CONFIG, applyAppearance, applySyncedSettings, loadSettings, providerOf,
   saveSettings, syncedSettingsToml, type Settings,
 } from "./settings";
 
@@ -765,7 +765,7 @@ function showSettings() {
   field.auto.checked = settings.autoCompile;
 }
 
-const ocrKeyUi = initOcrKeyUi(() => user);
+const ocrKeyUi = initOcrKeyUi(() => user, () => providerOf(settings.ocrModel));
 
 /** Replaces the settings. The ones that follow the account (settings.ts) also go to the synced file when they change. */
 function setSettings(next: Settings) {
@@ -822,9 +822,17 @@ function readSettings() {
   applySettings();
 }
 
-field.ocrModel.replaceChildren(...OCR_MODELS.map(([value, label]) => new Option(label, value)));
+field.ocrModel.replaceChildren(
+  ...Object.entries(OCR_PROVIDERS).map(([id, { name }]) => {
+    const group = document.createElement("optgroup");
+    group.label = name;
+    group.append(...OCR_MODELS.filter((m) => m[4] === id).map(([value, label]) => new Option(label, value)));
+    return group;
+  }),
+);
 field.palette.replaceChildren(...THEMES.map(([value, label]) => new Option(label, value)));
 Object.values(field).forEach((el) => el.addEventListener("change", readSettings));
+field.ocrModel.addEventListener("change", () => ocrKeyUi.reset()); // after readSettings: the key section follows the model
 
 const promptText = $<HTMLTextAreaElement>("ocr-prompt-text");
 function showPromptState() {
@@ -856,6 +864,7 @@ $("settings-reset").addEventListener("click", () => {
   setSettings({ ...DEFAULTS });
   applySettings();
   showSettings();
+  ocrKeyUi.reset();
 });
 
 $("open-settings").addEventListener("click", async () => {

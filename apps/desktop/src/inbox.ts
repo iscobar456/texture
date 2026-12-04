@@ -3,7 +3,7 @@ import { PHOTO_MIME } from "./placement";
 import { invoke } from "@tauri-apps/api/core";
 import type { createApi, Photo } from "@texture/api";
 import { toast } from "./toast";
-import { OCR_MODELS, ocrHeaders, type Settings } from "./settings";
+import { OCR_MODELS, OCR_PROVIDERS, ocrHeaders, providerOf, type Settings } from "./settings";
 
 type Api = ReturnType<typeof createApi>;
 
@@ -994,6 +994,8 @@ export function initInbox(deps: InboxDeps) {
   let batchPos = 0;
   let batchRun = 0; // bumped on open and close, so a request that returns late is ignored
   let batchStarted = false;
+  const providerName = () => OCR_PROVIDERS[providerOf(deps.settings().ocrModel)].name;
+  const hasOcrKey = () => call("has_api_key", { user: deps.user(), provider: providerOf(deps.settings().ocrModel) });
   const modelLabel = () => {
     const m = OCR_MODELS.find(([v]) => v === deps.settings().ocrModel);
     return m ? m[1].split(" - ")[0] : "";
@@ -1020,7 +1022,7 @@ export function initInbox(deps: InboxDeps) {
     let msg: string;
     let kind: "busy" | "ok" | "error" | "info" = "info";
     if (!batchStarted && idle) {
-      msg = `${plural(idle)} will be transcribed with ${modelLabel()} and billed to your Anthropic account.` +
+      msg = `${plural(idle)} will be transcribed with ${modelLabel()} and billed to your ${providerName()} account.` +
         (saved ? ` ${saved} already ${saved === 1 ? "has" : "have"} a saved transcription (no charge).` : "");
     } else if (busy) {
       msg = `Transcribing… ${batch.length - idle - busy} of ${batch.length} finished.`;
@@ -1132,9 +1134,9 @@ export function initInbox(deps: InboxDeps) {
   }
 
   async function hasKey(): Promise<boolean> {
-    if (await call("has_api_key", { user: deps.user() })) return true;
+    if (await hasOcrKey()) return true;
     batchNote.className = "ocr-state error";
-    batchNote.textContent = "Add your Anthropic API key under Menu → Settings → Photo OCR, then try again.";
+    batchNote.textContent = `Add your ${providerName()} API key under Menu → Settings → Photo OCR, then try again.`;
     return false;
   }
 
@@ -1262,8 +1264,8 @@ export function initInbox(deps: InboxDeps) {
     const run = ++ocrRun;
     ocrRetry.disabled = true;
     ocrInsert.disabled = true;
-    if (!(await call("has_api_key", { user: deps.user() }))) {
-      setOcrState("Add your Anthropic API key under Menu → Settings → Photo OCR, then press Transcribe again.", "info");
+    if (!(await hasOcrKey())) {
+      setOcrState(`Add your ${providerName()} API key under Menu → Settings → Photo OCR, then press Transcribe again.`, "info");
       ocrRetry.disabled = false;
       return;
     }

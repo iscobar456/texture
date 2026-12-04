@@ -1,12 +1,13 @@
 import { call } from "./commands";
+import { OCR_PROVIDERS, type OcrProvider } from "./settings";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
 /**
- * The API key part of Settings → Photo OCR: save, test and remove the key. The key is stored by the Rust side
- * and never comes back to the page, so this only ever knows whether one is saved.
+ * The API key part of Settings → Photo OCR: save, test and remove the key for the chosen model's provider. Keys are
+ * stored by the Rust side and never come back to the page, so this only ever knows whether one is saved.
  */
-export function initOcrKeyUi(user: () => string) {
+export function initOcrKeyUi(user: () => string, provider: () => OcrProvider) {
   // -- OCR API key (stored by the Rust side; the key itself never comes back to the page) --
   const ocrKey = $<HTMLInputElement>("set-ocr-key");
   const ocrStatus = $("set-ocr-status");
@@ -16,6 +17,8 @@ export function initOcrKeyUi(user: () => string) {
   const ocrRemove = $<HTMLButtonElement>("set-ocr-remove");
   const ocrShow = $<HTMLButtonElement>("set-ocr-show");
   let keySaved = false;
+  /** Bumped when the section is reset, so a result for the provider shown before is dropped. */
+  let generation = 0;
 
   function keyNote(text: string, kind: "" | "ok" | "err" = "") {
     ocrStatus.textContent = text;
@@ -30,22 +33,29 @@ export function initOcrKeyUi(user: () => string) {
   }
 
   async function refreshKeyStatus() {
-    keySaved = await call("has_api_key", { user: user() });
-    ocrBadge.textContent = keySaved ? "Key saved on this device" : "No key saved";
-    ocrBadge.classList.toggle("saved", keySaved);
-    ocrKey.placeholder = keySaved ? "Paste a new key to replace the saved one" : "sk-ant-…";
+    const run = generation;
+    const p = provider();
+    const saved = await call("has_api_key", { user: user(), provider: p });
+    if (run !== generation) return;
+    keySaved = saved;
+    ocrBadge.textContent = saved ? "Key saved on this device" : "No key saved";
+    ocrBadge.classList.toggle("saved", saved);
+    ocrKey.placeholder = saved ? "Paste a new key to replace the saved one" : OCR_PROVIDERS[p].keyPlaceholder;
     syncKeyButtons();
   }
 
-  async function keyAction(label: string, fn: () => Promise<void>) {
+  /** Runs one key operation; `fn` returns the note to show, if it is still about the provider on screen. */
+  async function keyAction(label: string, fn: (p: OcrProvider) => Promise<[string, "" | "ok"]>) {
+    const run = generation;
     keyNote(`${label}…`);
     syncKeyButtons(true);
     try {
-      await fn();
+      const [text, kind] = await fn(provider());
+      if (run === generation) keyNote(text, kind);
     } catch (e) {
-      keyNote(String(e), "err");
+      if (run === generation) keyNote(String(e), "err");
     }
-    syncKeyButtons();
+    if (run === generation) syncKeyButtons();
   }
 
   ocrKey.addEventListener("input", () => {
@@ -66,33 +76,47 @@ export function initOcrKeyUi(user: () => string) {
   });
 
   ocrSave.addEventListener("click", () =>
-    keyAction("Saving", async () => {
+    keyAction("Saving", async (p) => {
       if (!ocrKey.value.trim()) throw new Error("Paste a key first.");
-      await call("set_api_key", { user: user(), key: ocrKey.value });
-      ocrKey.value = "";
+      const run = generation;
+      await call("set_api_key", { user: user(), provider: p, key: ocrKey.value });
+      if (run === generation) ocrKey.value = "";
       await refreshKeyStatus();
-      keyNote("Saved. Use Test key to check it works.", "ok");
+      return ["Saved. Use Test key to check it works.", "ok"];
     }),
   );
   ocrTest.addEventListener("click", () =>
-    keyAction("Testing", async () => {
-      await call("test_api_key", { user: user() });
-      keyNote("✓ The key works.", "ok");
+    keyAction("Testing", async (p) => {
+      await call("test_api_key", { user: user(), provider: p });
+      return ["✓ The key works.", "ok"];
     }),
   );
   ocrRemove.addEventListener("click", () =>
-    keyAction("Removing", async () => {
-      await call("set_api_key", { user: user(), key: "" });
+    keyAction("Removing", async (p) => {
+      await call("set_api_key", { user: user(), provider: p, key: "" });
       await refreshKeyStatus();
-      keyNote("Key removed.");
+      return ["Key removed.", ""];
     }),
   );
 
   return {
-    /** Called when Settings opens: an empty field and the current saved/not-saved state. */
+    /** Called when Settings opens or the provider changes: an empty field and that provider's saved state. */
     reset() {
+      generation++;
+      const { name } = OCR_PROVIDERS[provider()];
+      $("set-ocr-key-label").textContent = `${name} API key`;
+      $("set-ocr-footnote").textContent =
+        `Uses your own ${name} API key, so usage is billed to your ${name} account. The key stays on this device, is never synced, and is sent only to ${name}.`;
       ocrKey.value = "";
+      ocrKey.type = "password";
+      ocrShow.textContent = "Show";
+      ocrShow.setAttribute("aria-pressed", "false");
+      ocrBadge.textContent = "Checking…";
+      ocrBadge.classList.remove("saved");
+      ocrKey.placeholder = OCR_PROVIDERS[provider()].keyPlaceholder;
+      keySaved = false;
       keyNote("");
+      syncKeyButtons();
       void refreshKeyStatus();
     },
   };

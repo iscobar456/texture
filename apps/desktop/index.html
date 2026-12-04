@@ -217,11 +217,11 @@
           <label>Model <select id="set-ocr-model"></select></label>
           <div class="ocr-key">
             <div class="ocr-key-head">
-              <label for="set-ocr-key">Anthropic API key</label>
+              <label for="set-ocr-key" id="set-ocr-key-label">API key</label>
               <span id="set-ocr-badge" class="key-badge">Checking…</span>
             </div>
             <div class="ocr-key-input">
-              <input id="set-ocr-key" type="password" placeholder="sk-ant-…" autocomplete="off" spellcheck="false" />
+              <input id="set-ocr-key" type="password" autocomplete="off" spellcheck="false" />
               <button type="button" id="set-ocr-show" aria-pressed="false">Show</button>
             </div>
             <div class="ocr-key-actions">
@@ -238,9 +238,7 @@
               <button type="button" id="set-ocr-prompt-edit">Edit…</button>
             </div>
           </div>
-          <span class="muted">
-            Uses your own Anthropic API key, so usage is billed to your Anthropic account. The key stays on this device, is never synced, and is sent only to Anthropic.
-          </span>
+          <span id="set-ocr-footnote" class="muted"></span>
         </section>
         <section class="set-group">
           <h3>Account</h3>
