@@ -358,7 +358,10 @@ kbd { display: inline-block; padding: 0 6px; border: 1px solid #8886; border-bot
 .preview-full .icon-compress, #preview.full .preview-full .icon-expand { display: none; }
 #preview.full .preview-full .icon-compress { display: block; }
 #preview.full { position: fixed; inset: 0; z-index: 60; padding: 16px; border: none; background: var(--bg); }
-#preview.full #pages .page { width: min(100%, 1100px); margin: 0 auto 12px; }
+/* Pages stop at a readable width on a wide screen, and zoom scales from there (capping each page instead left
+   zooming in with nothing to do). Auto margins keep them centered while they fit. */
+#preview.full #pages { width: calc(min(100%, 1100px) * var(--zoom, 1)); margin: 0 auto; }
+#preview.full #pages .page { margin: 0 auto 12px; }
 
 /* preview: scrolling area + compile status bar along the bottom */
 #preview { display: flex; flex-direction: column; padding: 0; overflow: hidden; }
@@ -469,6 +472,13 @@ dialog .row button[value="ok"], dialog .row button.primary, #set-ocr-save, .dlg-
   background: color-mix(in srgb, var(--bg) 94%, var(--fg) 6%); color: inherit; }
 :is(dialog, #login) textarea { height: auto; padding: 6px 8px; }
 :is(dialog, #login) :is(input, select, textarea):focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+/* password fields with a Show/Hide button inside (password-toggle.ts); the ids in the selectors above need outranking */
+.pw { position: relative; display: flex; }
+.pw:has(> input[hidden]) { display: none; }
+:is(#login, dialog) .pw > input { flex: 1; min-width: 0; width: 100%; padding-right: 4.2em; }
+:is(#login, dialog) .pw > button.pw-toggle { position: absolute; top: 0; right: 0; height: 100%; padding: 0 10px; border: none; border-radius: var(--radius);
+  background: none; filter: none; color: var(--accent); font-size: .85em; font-weight: 400; cursor: pointer; }
+:is(#login, dialog) .pw > button.pw-toggle:hover:not(:disabled) { background: none; filter: none; text-decoration: underline; }
 #login { padding: 24px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); box-shadow: 0 16px 48px rgba(0,0,0,.3); }
 
 #picker-up[hidden] { display: none; }
