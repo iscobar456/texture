@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # Builds the Linux desktop bundles and the Android APK on this machine and attaches them to a draft GitHub release.
+# It also builds the Google Play app bundle, apps/mobile/build/Texture-<tag>.aab, which is not attached: upload it in
+# the Play Console. Play refuses a version code it has seen, so raise the +N in apps/mobile/pubspec.yaml first.
 #   scripts/release.sh [tag]        tag defaults to v<version in tauri.conf.json>
 #   scripts/release.sh --no-android | --no-desktop     build only one side
 #   scripts/release.sh --dry-run    build and list the files, but skip the git checks and do not create a release
@@ -41,6 +43,7 @@ if [ "$dry" = 0 ]; then
 fi
 
 files=()
+aab=""
 if [ "$desktop" = 1 ]; then
   [ -f apps/desktop/.env ] || { echo "Missing apps/desktop/.env" >&2; exit 1; }
   npm ci
@@ -57,13 +60,18 @@ if [ "$android" = 1 ]; then
   apk="apps/mobile/build/Texture-$tag.apk"
   cp apps/mobile/build/app/outputs/flutter-apk/app-release.apk "$apk"
   files+=("$apk")
+  (cd apps/mobile && flutter build appbundle --release --dart-define-from-file=.env)
+  aab="apps/mobile/build/Texture-$tag.aab"
+  cp apps/mobile/build/app/outputs/bundle/release/app-release.aab "$aab"
 fi
 
 for f in "${files[@]}"; do [ -f "$f" ] || { echo "Expected build output missing: $f" >&2; exit 1; }; done
 
 if [ "$dry" = 1 ]; then
   echo "Dry run: would create draft release $tag with:"; printf '  %s\n' "${files[@]}"
+  [ -z "$aab" ] || echo "App bundle for Google Play (not attached): $aab"
   exit 0
 fi
 gh release create "$tag" --draft --title "Texture $tag" --target "$(git rev-parse HEAD)" --generate-notes "${files[@]}"
 echo "Draft release $tag created. Review and publish it on GitHub."
+[ -z "$aab" ] || echo "Upload $aab in the Google Play Console."

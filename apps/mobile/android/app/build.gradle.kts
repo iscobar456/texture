@@ -14,7 +14,7 @@ val keyProps = Properties().apply {
 }
 
 android {
-    namespace = "dev.texture.texture_mobile"
+    namespace = "com.isaacspencer.texture"
     compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion
 
@@ -24,8 +24,8 @@ android {
     }
 
     defaultConfig {
-        // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
-        applicationId = "dev.texture.texture_mobile"
+        // Permanent once uploaded to Google Play. (iOS keeps its own id, dev.texture.textureMobile.)
+        applicationId = "com.isaacspencer.texture"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion
