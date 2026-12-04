@@ -2,6 +2,8 @@ import { EditorView } from "@codemirror/view";
 import { HighlightStyle } from "@codemirror/language";
 import { tags as t } from "@lezer/highlight";
 
+const panelBg = "color-mix(in srgb, var(--cm-bg) 92%, var(--cm-fg) 8%)";
+
 // Colors are CSS variables set by the active theme and mode (palettes in styles.css), so the editor follows them live.
 export const softTheme = EditorView.theme({
   "&": { color: "var(--cm-fg)", backgroundColor: "var(--cm-bg)" },
@@ -12,6 +14,17 @@ export const softTheme = EditorView.theme({
   ".cm-activeLineGutter": { backgroundColor: "var(--cm-line)" },
   "&.cm-focused .cm-selectionBackground, .cm-selectionBackground, ::selection": {
     backgroundColor: "var(--cm-select) !important",
+  },
+  // The bottom panel: Vim's command line and messages, and the search panel. The theme isn't declared dark or light,
+  // so without these CodeMirror's light defaults show in dark mode too.
+  ".cm-panels": { backgroundColor: panelBg, color: "var(--cm-fg)" },
+  ".cm-panels-bottom": { borderTop: "1px solid var(--border)" },
+  ".cm-vim-panel input": { color: "inherit" },
+  // Vim writes every message ("3 lines yanked" as much as errors) in an inline red.
+  ".cm-vim-message": { color: "var(--cm-fg) !important" },
+  ".cm-textfield": { backgroundColor: "var(--cm-bg)", color: "var(--cm-fg)", border: "1px solid var(--border)" },
+  ".cm-button, .cm-button:active": {
+    backgroundImage: "none", backgroundColor: "var(--cm-bg)", color: "var(--cm-fg)", border: "1px solid var(--border)",
   },
 });
 
