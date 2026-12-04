@@ -17,6 +17,7 @@ import { checkForUpdate } from "./update-check";
 import { initDeleted } from "./deleted";
 import { initMenu } from "./menu";
 import { initOcrKeyUi } from "./ocr-key-ui";
+import { initPasswordToggles } from "./password-toggle";
 import { createApi, type Photo } from "@texture/api";
 import { initLog, info as logInfo } from "./log";
 import { rustFetch } from "./transport";
@@ -874,6 +875,9 @@ $("open-settings").addEventListener("click", async () => {
   ocrKeyUi.reset();
   $<HTMLDialogElement>("settings-dialog").showModal();
 });
+
+// ---- password fields ----
+const passwordToggles = initPasswordToggles(["password", "password2", "delete-account-password"]);
 
 // ---- delete account (App Store guideline 5.1.1(v)) ----
 $("set-delete-account").addEventListener("click", () => {
@@ -1792,6 +1796,7 @@ async function initAuth() {
     password2.required = next === "signup";
     password.value = "";
     password2.value = "";
+    passwordToggles.hide();
     submit.textContent = next === "signin" ? "Sign in" : next === "signup" ? "Create account" : "Send reset link";
     $("auth-signup").hidden = next !== "signin";
     $("auth-forgot").hidden = next !== "signin";
