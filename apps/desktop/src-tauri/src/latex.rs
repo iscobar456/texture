@@ -10,7 +10,7 @@ use std::collections::VecDeque;
 use std::fs;
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::sync::{Condvar, Mutex, MutexGuard};
 
 use serde::Serialize;
@@ -21,14 +21,19 @@ use tauri::{Emitter, Manager};
 #[derive(Clone, Serialize)]
 pub struct Setup {
     state: &'static str,
-    /// Files downloaded so far (the total is unknown, so there is no percentage).
+    /// Files downloaded so far.
     files: u32,
+    /// How many files this run will download, when that can be predicted (tectonic never says).
+    total: Option<u32>,
     /// The file being fetched while running; the engine's last output lines on error.
     detail: String,
 }
 
-static SETUP: Mutex<Setup> = Mutex::new(Setup { state: "idle", files: 0, detail: String::new() });
+static SETUP: Mutex<Setup> = Mutex::new(Setup { state: "idle", files: 0, total: None, detail: String::new() });
 static CHANGED: Condvar = Condvar::new();
+
+/// What the bundled tectonic downloads for `WARMUP_TEX` into an empty cache. Measure again when either changes.
+const FRESH_DOWNLOADS: u32 = 311;
 
 const WARMUP_TEX: &str = r"\documentclass{article}
 \usepackage{amsmath, amssymb, amsthm, graphicx, hyperref, xcolor, enumitem, booktabs}
@@ -88,6 +93,7 @@ pub fn start(app: tauri::AppHandle) {
     update(&app, |s| {
         s.state = "running";
         s.files = 0;
+        s.total = None;
         s.detail.clear();
     });
     std::thread::spawn(move || {
@@ -109,45 +115,50 @@ pub fn start(app: tauri::AppHandle) {
 /// Ok(true): finished; Ok(false): no tectonic to set up; Err: what went wrong (offline, etc.).
 fn run_warmup(app: &tauri::AppHandle) -> Result<bool, String> {
     let dir = app.path().app_data_dir().map_err(|e| e.to_string())?.join(".latex-setup");
+    // Only the first run on a machine downloads everything; after a failure or an app update much is cached.
+    let first_run = !dir.exists();
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     fs::write(dir.join("main.tex"), WARMUP_TEX).map_err(|e| e.to_string())?;
     let _ = fs::remove_file(dir.join("main.pdf"));
 
     let mut candidates: Vec<PathBuf> = bundled_tectonic().into_iter().collect();
     candidates.push("tectonic".into());
-    let mut child = None;
+    let mut running = None;
     for bin in candidates {
+        // Tectonic reports downloads on stdout and errors on stderr, so both go into one pipe.
+        let (reader, writer) = std::io::pipe().map_err(|e| e.to_string())?;
         let mut cmd = Command::new(&bin);
         cmd.args(["-X", "compile", "--keep-logs", "main.tex"])
             .current_dir(&dir)
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped());
+            .stdout(writer.try_clone().map_err(|e| e.to_string())?)
+            .stderr(writer);
         #[cfg(windows)]
         std::os::windows::process::CommandExt::creation_flags(&mut cmd, 0x0800_0000); // no console window
         match cmd.spawn() {
-            Ok(c) => {
-                child = Some(c);
-                break;
+            Ok(child) => {
+                if first_run && bundled_tectonic().as_ref() == Some(&bin) {
+                    update(app, |s| s.total = Some(FRESH_DOWNLOADS));
+                }
+                running = Some((child, reader));
+                break; // dropping `cmd` closes our ends of the pipe, so reading ends when the engine exits
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
             Err(e) => return Err(format!("{}: {e}", bin.display())),
         }
     }
-    let Some(mut child) = child else { return Ok(false) };
+    let Some((mut child, reader)) = running else { return Ok(false) };
 
     let mut tail: VecDeque<String> = VecDeque::new();
-    if let Some(stderr) = child.stderr.take() {
-        for line in BufReader::new(stderr).lines().map_while(Result::ok) {
-            if let Some(file) = line.split_once("downloading ").map(|(_, f)| f.trim().to_string()) {
-                update(app, |s| {
-                    s.files += 1;
-                    s.detail = file;
-                });
-            }
-            tail.push_back(line);
-            if tail.len() > 8 {
-                tail.pop_front();
-            }
+    for line in BufReader::new(reader).lines().map_while(Result::ok) {
+        if let Some(file) = line.split_once("downloading ").map(|(_, f)| f.trim().to_string()) {
+            update(app, |s| {
+                s.files += 1;
+                s.detail = file;
+            });
+        }
+        tail.push_back(line);
+        if tail.len() > 8 {
+            tail.pop_front();
         }
     }
     let status = child.wait().map_err(|e| e.to_string())?;

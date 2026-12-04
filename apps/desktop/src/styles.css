@@ -602,14 +602,15 @@ dialog .row button[value="ok"], dialog .row button.primary, #set-ocr-save, .dlg-
 .placing .cm-content, .placing .cm-line { cursor: crosshair; }
 
 /* first-run LaTeX download */
-#latex-dialog { width: min(480px, 94vw); }
-#latex-body { padding: 4px 20px 18px; }
-#latex-body p { margin: 8px 0; }
-#latex-progress { width: 100%; height: 8px; margin: 10px 0 4px; accent-color: var(--accent); }
+/* first-run LaTeX download, shown in the preview until there is a PDF to show instead */
+#latex-note { max-width: 380px; margin: 18vh auto 16px; padding: 0 16px; text-align: center; }
+#latex-note[hidden], #preview-scroll:has(#pages .page) #latex-note { display: none; }
+#latex-note p { margin: 8px 0; }
+#latex-progress { width: 100%; height: 8px; margin-top: 6px; accent-color: var(--accent); }
+#latex-progress[hidden], #latex-retry[hidden] { display: none; }
 #latex-detail { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#latex-error { max-height: 140px; overflow: auto; margin: 8px 0; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius);
-  background: var(--hover); font-size: .85em; white-space: pre-wrap; }
-#latex-body .row { margin-top: 12px; justify-content: flex-end; }
+#latex-error { max-height: 140px; overflow: auto; margin: 8px 0 12px; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius);
+  background: var(--hover); font-size: .85em; text-align: left; white-space: pre-wrap; }
 
 /* batch OCR review: one row per selected photo, in inbox order */
 #obatch-dialog { width: min(960px, 94vw); height: min(780px, 92vh); }

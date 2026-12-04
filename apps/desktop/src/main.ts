@@ -43,7 +43,7 @@ import { formatDoc } from "./format";
 import { initDialogs } from "./dialogs";
 import { kebab, type MenuItem } from "./popup";
 import { initInbox } from "./inbox";
-import { holdLatexDialog, initLatexSetup, latexSetupRunning, startLatexSetup } from "./latex-setup";
+import { initLatexSetup, latexSetupRunning, startLatexSetup } from "./latex-setup";
 import { initPlacement } from "./placement";
 import { toast } from "./toast";
 import { initSwitcher, splitPath } from "./switcher";
@@ -541,7 +541,8 @@ $("preview-export").addEventListener("click", () => $("export-pdf").click());
 initPreviewZoom();
 initShortcutsUi(() => settings.editing === "vim");
 initDialogs(() => view?.focus());
-initLatexSetup(renderBar); // the compile bar says so when a compile is waiting on the first-run download
+// The compile bar also says when a compile is waiting on the first-run download; a retry compiles once it is through.
+initLatexSetup(renderBar, () => void compile(true));
 const layout = initLayout();
 const inbox = initInbox({
   api: () => api,
@@ -1713,9 +1714,7 @@ async function start(userId: string) {
   // connection never delays getting to work. An empty one (a new device, or a new account) waits for the first
   // sync, so it restores what the account has instead of inventing a document the server already holds.
   const restoring = !(await call("list_documents", { user })).length;
-  // First run: downloads LaTeX support files, and a dialog shows progress. Not over the restore, though: it is
-  // modal, so it would hide the restore note and the window behind it until you dismissed it.
-  if (restoring) holdLatexDialog(true);
+  // First run: downloads LaTeX support files, with progress in the preview pane.
   await startLatexSetup();
   if (!restoring) void doSync();
   else {
@@ -1724,7 +1723,6 @@ async function start(userId: string) {
       await doSync();
     } finally {
       $("startup-note").hidden = true;
-      holdLatexDialog(false);
     }
   }
   await initSnippets();
