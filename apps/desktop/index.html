@@ -10,16 +10,22 @@
   <body>
     <div id="auth" hidden>
       <form id="login">
-        <h2>Texture</h2>
-        <p id="auth-msg">Sign in to continue.</p>
+        <div class="auth-head">
+          <img src="/src-tauri/icons/128x128.png" alt="" width="56" height="56" draggable="false" />
+          <h2 id="auth-title">Sign in to Texture</h2>
+        </div>
+        <p id="auth-intro" hidden>Enter your email to get a password reset link.</p>
         <input id="email" type="email" placeholder="Email" required autocomplete="username" />
         <input id="password" type="password" placeholder="Password" required autocomplete="current-password" />
+        <p id="auth-hint" hidden>At least 8 characters</p>
         <input id="password2" type="password" placeholder="Confirm password" autocomplete="new-password" hidden />
+        <a href="#" id="auth-forgot">Forgot password?</a>
         <button id="auth-submit">Sign in</button>
-        <p class="auth-links">
-          <a href="#" id="auth-signup">Create account</a>
-          <a href="#" id="auth-forgot">Forgot password?</a>
-          <a href="#" id="auth-back" hidden>Back to sign in</a>
+        <p id="auth-msg" role="status"></p>
+        <p class="auth-switch">
+          <span id="auth-new">New to Texture? <a href="#" id="auth-signup">Create account</a></span>
+          <span id="auth-have" hidden>Already have an account?</span>
+          <a href="#" id="auth-back" hidden>Sign in</a>
         </p>
         <p class="auth-legal"><span id="auth-agree" hidden>By creating an account you agree to the </span><a href="#" data-url="https://texture.isaacspencer.com/terms.html">Terms of Use</a><span id="auth-and"> · </span><a href="#" data-url="https://texture.isaacspencer.com/privacy.html">Privacy Policy</a></p>
       </form>

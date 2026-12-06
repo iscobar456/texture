@@ -877,7 +877,7 @@ $("open-settings").addEventListener("click", async () => {
 });
 
 // ---- password fields ----
-const passwordToggles = initPasswordToggles(["password", "password2", "delete-account-password"]);
+const passwordToggles = initPasswordToggles([["password", "password2"], "delete-account-password"]);
 
 // ---- delete account (App Store guideline 5.1.1(v)) ----
 $("set-delete-account").addEventListener("click", () => {
@@ -1797,14 +1797,21 @@ async function initAuth() {
     password.value = "";
     password2.value = "";
     passwordToggles.hide();
+    $("auth-hint").hidden = next !== "signup";
+    if (next === "signup") password.setAttribute("aria-describedby", "auth-hint");
+    else password.removeAttribute("aria-describedby");
     submit.textContent = next === "signin" ? "Sign in" : next === "signup" ? "Create account" : "Send reset link";
-    $("auth-signup").hidden = next !== "signin";
+    $("auth-title").textContent = next === "signin" ? "Sign in to Texture" : next === "signup" ? "Create your account" : "Reset your password";
+    $("auth-new").hidden = next !== "signin";
+    $("auth-have").hidden = next !== "signup";
     $("auth-forgot").hidden = next !== "signin";
     // Creating an account means agreeing to the terms; the links are there in every mode.
     $("auth-agree").hidden = next !== "signup";
     $("auth-and").textContent = next === "signup" ? " and the " : " · ";
     $("auth-back").hidden = next === "signin";
-    msg.textContent = note ?? (next === "signin" ? "Sign in to continue." : next === "signup" ? "Create your Texture account." : "Enter your email to get a password reset link.");
+    $("auth-back").textContent = next === "reset" ? "Back to sign in" : "Sign in";
+    $("auth-intro").hidden = next !== "reset";
+    msg.textContent = note ?? "";
   }
   for (const [id, m] of [["auth-signup", "signup"], ["auth-forgot", "reset"], ["auth-back", "signin"]] as const) {
     $(id).addEventListener("click", (e) => {
