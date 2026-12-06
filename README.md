@@ -39,7 +39,9 @@ To use photo transcription, choose a model in Settings → Photo OCR and add you
 
 #### Opening the macOS app
 
-The macOS build is ad-hoc signed, not notarized by Apple, so Gatekeeper warns the first time you open it. This is expected. Drag Texture to Applications, then:
+The DMGs on the releases page (0.5.1 and later) are signed and notarized, so drag Texture to Applications and open it as usual.
+
+Older releases, and builds made without an Apple Developer ID, are only ad-hoc signed, so Gatekeeper warns the first time you open them. Drag Texture to Applications, then:
 
 - **macOS 15 (Sequoia) or later:** double-click Texture and dismiss the warning. Open System Settings → Privacy & Security, scroll to the Security section, click **Open Anyway** next to "Texture was blocked", and enter your password. You only need to do this once.
 - **macOS 14 or earlier:** right-click (or Control-click) Texture, choose **Open**, then click **Open** in the dialog.

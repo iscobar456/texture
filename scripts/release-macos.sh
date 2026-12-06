@@ -8,11 +8,14 @@
 # Needs: macOS, Xcode command line tools, rustup, Node, gh (logged in), apps/desktop/.env (and apps/mobile/.env,
 # Flutter, Xcode and CocoaPods for --ios).
 # Variables below can also go in .env.release at the repo root (gitignored; see .env.release.example).
-# Signing: with a Developer ID the DMGs are signed and notarized, so they open without a Gatekeeper warning. Set
+# Signing: with a Developer ID the apps and DMGs are signed, notarized and stapled, so they open without a Gatekeeper warning. Set
 #   APPLE_SIGNING_IDENTITY="Developer ID Application: <name> (<TEAM ID>)"   (the certificate, in the keychain)
 #   and either APPLE_ID + APPLE_PASSWORD (an app-specific password) + APPLE_TEAM_ID,
 #   or APPLE_API_KEY + APPLE_API_ISSUER + APPLE_API_KEY_PATH (an App Store Connect API key's .p8).
-# Tauri reads these itself. Without them the builds are ad-hoc signed (tauri.conf.json signingIdentity "-") and users
+# Tauri reads these itself to sign and notarize the app; this script then notarizes and staples each DMG, which
+# Tauri only signs. If the DMG step fails with "AppleEvent timed out", allow your terminal to control Finder
+# (System Settings → Privacy & Security → Automation), or run with CI=true to skip arranging the DMG window.
+# Without a Developer ID the builds are ad-hoc signed (tauri.conf.json signingIdentity "-") and users
 # get the Gatekeeper "Open Anyway" step described in the README. The Intel build is cross-compiled with the Rust target
 # x86_64-apple-darwin (Xcode builds both architectures); to run it here you would need Rosetta.
 # The iOS .ipa is unsigned: it installs only through a sideloading tool (AltStore, Sideloadly) that re-signs it with a
@@ -62,12 +65,31 @@ if [ -z "${APPLE_SIGNING_IDENTITY:-}" ]; then
 fi
 
 npm ci
+# notarytool credentials, from whichever of the two sets Tauri was given.
+notary=()
+if [ -n "${APPLE_SIGNING_IDENTITY:-}" ] && [ "$APPLE_SIGNING_IDENTITY" != "-" ]; then
+  if [ -n "${APPLE_API_KEY:-}" ] && [ -n "${APPLE_API_ISSUER:-}" ]; then
+    key_path=${APPLE_API_KEY_PATH:-$HOME/.appstoreconnect/private_keys/AuthKey_$APPLE_API_KEY.p8}
+    notary=(--key "$key_path" --key-id "$APPLE_API_KEY" --issuer "$APPLE_API_ISSUER")
+  elif [ -n "${APPLE_ID:-}" ] && [ -n "${APPLE_PASSWORD:-}" ] && [ -n "${APPLE_TEAM_ID:-}" ]; then
+    notary=(--apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" --team-id "$APPLE_TEAM_ID")
+  else
+    echo "warning: no notarization credentials, so nothing will be notarized (see the header)" >&2
+  fi
+fi
+
 files=()
 build_target() {
   local target=$1 suffix=$2
   rustup target add "$target"
   (cd apps/desktop && npm run tauri build -- --target "$target")
-  files+=("apps/desktop/src-tauri/target/$target/release/bundle/dmg/Texture_${version}_${suffix}.dmg")
+  local dmg="apps/desktop/src-tauri/target/$target/release/bundle/dmg/Texture_${version}_${suffix}.dmg"
+  if [ "${#notary[@]}" -gt 0 ]; then
+    xcrun notarytool submit "$dmg" --wait "${notary[@]}"
+    # Fails, and so stops the release, if Apple did not accept the DMG.
+    xcrun stapler staple "$dmg"
+  fi
+  files+=("$dmg")
 }
 [ "$arm" = 1 ] && build_target aarch64-apple-darwin aarch64
 [ "$intel" = 1 ] && build_target x86_64-apple-darwin x64
